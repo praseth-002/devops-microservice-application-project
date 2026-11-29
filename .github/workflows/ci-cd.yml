@@ -1,0 +1,170 @@
+name: CI/CD
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push cancels the older run on feature branches, but never on main.
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# Repository variable DEPLOY_ENABLED=true turns on publish and deploy.
+# While it is off, services that have no Dockerfile yet are skipped.
+# While it is on, a missing service fails the run.
+
+jobs:
+  test:
+    name: Test ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [student-service, room-service, booking-service]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the service exists
+        id: check
+        env:
+          SERVICE: ${{ matrix.service }}
+          REQUIRED: ${{ vars.DEPLOY_ENABLED }}
+        run: |
+          if [ -f "$SERVICE/Dockerfile" ] || [ -f "$SERVICE/requirements.txt" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          elif [ "$REQUIRED" = "true" ]; then
+            echo "::error::$SERVICE is missing"
+            exit 1
+          else
+            echo "::warning::$SERVICE has no code yet, tests skipped"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.check.outputs.present == 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        if: steps.check.outputs.present == 'true'
+        working-directory: ${{ matrix.service }}
+        run: pip install -r requirements.txt pytest
+
+      - name: Run tests
+        if: steps.check.outputs.present == 'true'
+        working-directory: ${{ matrix.service }}
+        run: python -m pytest
+
+  build:
+    name: Build ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [frontend, student-service, room-service, booking-service]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for a Dockerfile
+        id: check
+        env:
+          SERVICE: ${{ matrix.service }}
+          REQUIRED: ${{ vars.DEPLOY_ENABLED }}
+        run: |
+          if [ -f "$SERVICE/Dockerfile" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          elif [ "$REQUIRED" = "true" ]; then
+            echo "::error::$SERVICE/Dockerfile is missing"
+            exit 1
+          else
+            echo "::warning::$SERVICE/Dockerfile is missing, build skipped"
+          fi
+
+      - uses: docker/setup-buildx-action@v3
+        if: steps.check.outputs.present == 'true'
+
+      - name: Build image (no push)
+        if: steps.check.outputs.present == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.service }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  # Runs only after every test and build has passed.
+  publish:
+    name: Publish ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    strategy:
+      matrix:
+        service: [frontend, student-service, room-service, booking-service]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.service }}
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/studyroom-${{ matrix.service }}:${{ github.sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/studyroom-${{ matrix.service }}:latest
+          cache-from: type=gha,scope=${{ matrix.service }}
+
+  deploy:
+    name: Deploy to cloud VM
+    runs-on: ubuntu-latest
+    needs: publish
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Copy Compose and monitoring files
+        env:
+          TARGET: ${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}
+        run: |
+          tar czf - docker-compose.yml monitoring |
+            ssh -i ~/.ssh/id_deploy "$TARGET" 'mkdir -p ~/studyroom && tar xzf - -C ~/studyroom'
+
+      - name: Restart the stack
+        env:
+          TARGET: ${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          ssh -i ~/.ssh/id_deploy "$TARGET" \
+            "DOCKERHUB_USERNAME='$DOCKERHUB_USERNAME' IMAGE_TAG='$IMAGE_TAG' bash -s" <<'EOF'
+          set -euo pipefail
+          cd ~/studyroom
+          test -f .env || { echo "Missing ~/studyroom/.env on the VM"; exit 1; }
+          docker network inspect app-net >/dev/null 2>&1 || docker network create app-net
+          docker compose pull
+          docker compose up -d --no-build --wait
+          # --env-file is needed: otherwise Compose looks for .env inside monitoring/.
+          # --force-recreate makes containers reload changed config files.
+          docker compose --env-file .env -f monitoring/docker-compose.monitoring.yml up -d --force-recreate
+          docker image prune -f
+          EOF
