@@ -13,9 +13,11 @@ concurrency:
   group: ci-cd-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
-# Repository variable DEPLOY_ENABLED=true turns on publish and deploy.
-# While it is off, services that have no Dockerfile yet are skipped.
-# While it is on, a missing service fails the run.
+# Repository variables (set to "true" to turn on):
+#   PUBLISH_ENABLED  push images to Docker Hub on main
+#   DEPLOY_ENABLED   also publish, then deploy to Render and Vercel
+# While both are off, services that have no code yet are skipped.
+# While either is on, a missing service fails the run.
 
 jobs:
   test:
@@ -32,7 +34,7 @@ jobs:
         id: check
         env:
           SERVICE: ${{ matrix.service }}
-          REQUIRED: ${{ vars.DEPLOY_ENABLED }}
+          REQUIRED: ${{ vars.PUBLISH_ENABLED == 'true' || vars.DEPLOY_ENABLED == 'true' }}
         run: |
           if [ -f "$SERVICE/Dockerfile" ] || [ -f "$SERVICE/requirements.txt" ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
@@ -73,7 +75,7 @@ jobs:
         id: check
         env:
           SERVICE: ${{ matrix.service }}
-          REQUIRED: ${{ vars.DEPLOY_ENABLED }}
+          REQUIRED: ${{ vars.PUBLISH_ENABLED == 'true' || vars.DEPLOY_ENABLED == 'true' }}
         run: |
           if [ -f "$SERVICE/Dockerfile" ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
@@ -101,7 +103,9 @@ jobs:
     name: Publish ${{ matrix.service }}
     runs-on: ubuntu-latest
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      (vars.PUBLISH_ENABLED == 'true' || vars.DEPLOY_ENABLED == 'true')
     strategy:
       matrix:
         service: [frontend, student-service, room-service, booking-service]
@@ -125,46 +129,92 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/studyroom-${{ matrix.service }}:latest
           cache-from: type=gha,scope=${{ matrix.service }}
 
-  deploy:
-    name: Deploy to cloud VM
+  deploy-backend:
+    name: Deploy ${{ matrix.service }} to Render
     runs-on: ubuntu-latest
     needs: publish
+    if: vars.DEPLOY_ENABLED == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: student-service
+            hook_secret: RENDER_DEPLOY_HOOK_STUDENT
+          - service: room-service
+            hook_secret: RENDER_DEPLOY_HOOK_ROOM
+          - service: booking-service
+            hook_secret: RENDER_DEPLOY_HOOK_BOOKING
+    steps:
+      # A successful response means Render accepted the deploy, not that it finished.
+      - name: Trigger the Render deploy hook
+        env:
+          HOOK_URL: ${{ secrets[matrix.hook_secret] }}
+          IMAGE: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/studyroom-${{ matrix.service }}:${{ github.sha }}
+        run: |
+          if [ -z "$HOOK_URL" ]; then
+            echo "::error::The deploy hook secret is not set"
+            exit 1
+          fi
+          encoded=$(python3 -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["IMAGE"], safe=""))')
+          status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${HOOK_URL}&imgURL=${encoded}")
+          echo "Render responded with HTTP $status"
+          [ "$status" = "200" ] || [ "$status" = "202" ]
+
+  deploy-frontend:
+    name: Deploy frontend to Vercel
+    runs-on: ubuntu-latest
+    needs: deploy-backend
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up SSH
-        env:
-          SSH_KEY: ${{ secrets.VM_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+      - name: Check that the backend URLs are filled in
         run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
-          chmod 600 ~/.ssh/id_deploy
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          if grep -q 'REPLACE-' frontend/vercel.json; then
+            echo "::error::Put the real Render URLs in frontend/vercel.json"
+            exit 1
+          fi
 
-      - name: Copy Compose and monitoring files
-        env:
-          TARGET: ${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}
-        run: |
-          tar czf - docker-compose.yml monitoring |
-            ssh -i ~/.ssh/id_deploy "$TARGET" 'mkdir -p ~/studyroom && tar xzf - -C ~/studyroom'
+      - name: Install the Vercel CLI
+        run: npm install --global vercel@latest
 
-      - name: Restart the stack
+      # Run from the repo root. The Vercel project's Root Directory must be "frontend".
+      - name: Pull Vercel project settings
+        run: vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+
+      - name: Build
+        run: vercel build --prod --token="$VERCEL_TOKEN"
+
+      - name: Deploy
+        run: vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+
+  # Checks that each backend responds. It cannot tell which version is answering,
+  # so also confirm on the Render dashboard that the new deploy is live.
+  health-check:
+    name: Health check ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    needs: deploy-frontend
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: student-service
+            url_var: STUDENT_SERVICE_PUBLIC_URL
+          - service: room-service
+            url_var: ROOM_SERVICE_PUBLIC_URL
+          - service: booking-service
+            url_var: BOOKING_SERVICE_PUBLIC_URL
+    steps:
+      - name: Call /health, waiting for a sleeping service to wake
         env:
-          TARGET: ${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          IMAGE_TAG: ${{ github.sha }}
+          BASE_URL: ${{ vars[matrix.url_var] }}
         run: |
-          ssh -i ~/.ssh/id_deploy "$TARGET" \
-            "DOCKERHUB_USERNAME='$DOCKERHUB_USERNAME' IMAGE_TAG='$IMAGE_TAG' bash -s" <<'EOF'
-          set -euo pipefail
-          cd ~/studyroom
-          test -f .env || { echo "Missing ~/studyroom/.env on the VM"; exit 1; }
-          docker network inspect app-net >/dev/null 2>&1 || docker network create app-net
-          docker compose pull
-          docker compose up -d --no-build --wait
-          # --env-file is needed: otherwise Compose looks for .env inside monitoring/.
-          # --force-recreate makes containers reload changed config files.
-          docker compose --env-file .env -f monitoring/docker-compose.monitoring.yml up -d --force-recreate
-          docker image prune -f
-          EOF
+          if [ -z "$BASE_URL" ]; then
+            echo "::error::The public URL variable is not set"
+            exit 1
+          fi
+          curl --fail --silent --show-error --max-time 90 \
+            --retry 8 --retry-delay 15 --retry-all-errors "${BASE_URL%/}/health"
