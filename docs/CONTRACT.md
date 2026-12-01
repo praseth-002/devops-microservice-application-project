@@ -12,8 +12,21 @@ All containers join the Docker network **`app-net`**. Services reach each other 
 | Room Service | `room-service` | 8000 | `rooms_db` (PostgreSQL) |
 | Booking Service | `booking-service` | 8000 | `bookings_db` (PostgreSQL) |
 
-Every backend listens on **8000 inside the container**. Only `frontend` (80) and Grafana (3000)
-are published publicly; backends and DBs stay internal. Nginx proxies `/api/*` to the services.
+Every backend listens on **8000 inside the container**. The names and network in this section apply
+to the local Docker Compose stack. Locally, Nginx proxies `/api/*` to the services.
+
+Online, the frontend is on Vercel, each backend is a Render web service (with `PORT=8000`) and each
+database is a separate Neon project. **The Render backend URLs are public**, including `/metrics`.
+Do not put secrets or sensitive data in any response.
+
+Nginx and `frontend/vercel.json` must use the same routes:
+
+| Frontend calls | Forwarded to |
+|---|---|
+| `/api/students...` | Student Service `/students...` |
+| `/api/rooms...` | Room Service `/rooms...` |
+| `/api/slots/...` | Room Service `/slots/...` |
+| `/api/bookings...` | Booking Service `/bookings...` |
 
 ## 2. Required endpoints on every backend
 - `GET /health` returns `200 {"status":"ok"}` (used by Docker healthchecks).
@@ -30,7 +43,8 @@ The error-rate dashboard counts 4xx and 5xx, so the "slot not available" demo sh
 
 ## 4. Correlation ID
 - Header: **`X-Correlation-ID`**.
-- Nginx / the first service to receive a request generates a UUID if the header is missing.
+- Nginx (local) or the first service to receive a request generates a UUID if the header is missing.
+  Online, do not rely on Vercel to generate it, so every service must be able to.
 - Every outgoing service-to-service call **must forward** the header.
 - Every response returns it in the response header.
 - Every log line includes it (see below).
@@ -54,7 +68,12 @@ Log every failed booking at `WARNING` or `ERROR` with the reason.
 ## 6. Environment variables and secrets
 - Names are `UPPER_SNAKE_CASE`. Commit `.env.example`, never `.env`.
 - DB credentials and URLs come from env vars, never hard-coded.
-- CI/CD and cloud secrets live in GitHub Actions secrets.
+- Each backend reads its database connection string from `DATABASE_URL`. Compose sets it locally;
+  Render holds the Neon string online. Neon connections use SSL, so check that the database driver
+  accepts the SSL settings in that string.
+- Booking Service reads `STUDENT_SERVICE_URL` and `ROOM_SERVICE_URL`. Online, allow at least 90 seconds
+  for these calls because a sleeping service is slow to wake, and test this through the frontend.
+- CI/CD secrets live in GitHub Actions secrets. App runtime secrets live in Render.
 
 ## 7. Compose ownership
 - `docker-compose.yml` (app stack): owned by the Containerization role.
@@ -66,7 +85,8 @@ Log every failed booking at `WARNING` or `ERROR` with the reason.
 ## 8. Git workflow
 - `main` is protected: no direct pushes, merges via PR with at least 1 review.
 - Branches: `feature/<name>-<topic>`, e.g. `feature/sett-monitoring`.
-- CI runs tests and builds images on every push/PR; images publish to Docker Hub only on merge to `main`.
+- CI runs tests and builds images on every push and on PRs to `main`; images publish to Docker Hub only
+  from `main`. Deployment is described in the README.
 - Each service has its own `tests/` folder runnable with one command (`pytest`).
 
 ## 9. Owners

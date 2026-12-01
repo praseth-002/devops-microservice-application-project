@@ -17,8 +17,7 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
-    # Localhost only. Per the contract only the frontend (80) and Grafana (3000) are public.
-    # On the VM:  ssh -L 9090:localhost:9090 <user>@<vm>   then open http://localhost:9090
+    # Localhost only: Prometheus has no login, so other devices on the network can't reach it.
     ports: ["127.0.0.1:9090:9090"]
     restart: unless-stopped
     networks: [app-net]
