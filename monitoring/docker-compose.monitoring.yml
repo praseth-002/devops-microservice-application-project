@@ -1,51 +1,102 @@
-# Starter monitoring stack. Untested until the real services exist.
+# Monitoring stack: Prometheus, Grafana, Loki, Promtail, cAdvisor, node-exporter.
 # Requires the shared network:  docker network create app-net
+# Run from the repo root so the root .env is used (Grafana admin password):
+#   docker compose --env-file .env -f monitoring/docker-compose.monitoring.yml up -d
+#
+# Image versions are pinned on purpose: a new upstream release must not change the demo.
+# Bump them deliberately and re-check the dashboard.
+name: monitoring
+
 services:
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-    ports: ["9090:9090"]
+      - prometheus-data:/prometheus
+    # Localhost only: Prometheus has no login, so other devices on the network can't reach it.
+    ports: ["127.0.0.1:9090:9090"]
+    restart: unless-stopped
     networks: [app-net]
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:13.3.2
     environment:
+      # Only applied when Grafana creates its database for the first time. With the
+      # persistent volume, changing it later needs:
+      #   docker exec monitoring-grafana-1 grafana cli admin reset-admin-password <new>
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me}
+      GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
     ports: ["3000:3000"]
     depends_on: [prometheus, loki]
+    restart: unless-stopped
     networks: [app-net]
 
   loki:
-    image: grafana/loki:latest
+    image: grafana/loki:3.7.11
     command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - loki-data:/loki
+    restart: unless-stopped
     networks: [app-net]
 
   promtail:
-    image: grafana/promtail:latest
+    # Promtail is deprecated in favor of Grafana Alloy; 3.6.x is its last line. Kept because
+    # the proposal names it.
+    image: grafana/promtail:3.6.11
     command: -config.file=/etc/promtail/config.yml
     volumes:
       - ./promtail/config.yml:/etc/promtail/config.yml:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Remembers how far each container's log was read, so a recreate does not resend old lines.
+      - promtail-positions:/var/lib/promtail
     depends_on: [loki]
+    restart: unless-stopped
     networks: [app-net]
 
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor:latest
+    # New cAdvisor releases are only published to ghcr.io; gcr.io stopped at v0.55.1.
+    image: ghcr.io/google/cadvisor:v0.61.1
+    # Privileged and /dev/kmsg as in the cAdvisor docs; needed for container CPU/memory on Linux.
+    privileged: true
+    devices: ["/dev/kmsg"]
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:ro
       - /sys:/sys:ro
       - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    restart: unless-stopped
     networks: [app-net]
 
   node-exporter:
-    image: prom/node-exporter:latest
+    image: prom/node-exporter:v1.13.1
+    # Read the host's /proc and /sys instead of the container's own.
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    restart: unless-stopped
     networks: [app-net]
+
+volumes:
+  prometheus-data:
+  grafana-data:
+  loki-data:
+  promtail-positions:
 
 networks:
   app-net:
