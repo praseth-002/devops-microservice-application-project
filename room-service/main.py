@@ -1,27 +1,19 @@
-"""Room Service: manages rooms and their time slots.
-
-Endpoints to build (see docs/CONTRACT.md and the project proposal):
-  POST /rooms                          create a room                       -> 201
-  GET  /rooms                          list all rooms                      -> 200
-  GET  /rooms/{room_id}/slots?date=    list a room's slots for a date      -> 200, 404 if room not found
-  PUT  /slots/{slot_id}/reserve        mark a slot as taken                -> 200, 404 if not found, 409 if already taken
-  PUT  /slots/{slot_id}/release        free a slot again (booking cancel)  -> 200, 404 if not found
-  GET  /health, /metrics               already added by observability.py, don't write these
-"""
 import os
 from contextlib import asynccontextmanager
+from datetime import date
 
-from fastapi import Depends, FastAPI, HTTPException
-from pydantic import BaseModel
-from sqlalchemy import create_engine
-from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from fastapi import Depends, FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import Boolean, ForeignKey, Integer, String, UniqueConstraint, create_engine, func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from observability import log, setup_observability
 
 SERVICE_NAME = "room-service"  # must match the compose service name
 
 
-# ---------- Database (done, same as student-service) ----------
+# ---------- Database ----------
 
 def _database_url() -> str:
     url = os.environ["DATABASE_URL"]
@@ -47,31 +39,82 @@ def get_db():
         db.close()
 
 
-# ---------- Tables (TODO) ----------
+# ---------- Tables ----------
 
-# TODO: class Room(Base)  -> table "rooms"
-#   columns to think about: id, name, capacity, ...
+class Room(Base):
+    __tablename__ = "rooms"
 
-# TODO: class Slot(Base)  -> table "slots"
-#   columns to think about: id, room_id (ForeignKey to rooms.id), date, start_time, end_time, is_reserved
-#   Design question: who creates the slots? Options:
-#     a) when a room is created, or
-#     b) the first time someone asks GET /rooms/{id}/slots?date=..., generate them for that day
-#        (e.g. one per hour, 08:00-18:00) if none exist yet.
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    capacity: Mapped[int] = mapped_column(Integer)
+    location: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
 
-# ---------- Request / response shapes (TODO) ----------
+class Slot(Base):
+    __tablename__ = "slots"
+    __table_args__ = (UniqueConstraint("room_id", "date", "start_time"),)
 
-# TODO: RoomCreate(BaseModel)  -> what POST /rooms receives
-# TODO: RoomOut(BaseModel)     -> what you return for a room   (add model_config = {"from_attributes": True})
-# TODO: SlotOut(BaseModel)     -> what you return for a slot
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    room_id: Mapped[int] = mapped_column(ForeignKey("rooms.id"), index=True)
+    date: Mapped[str] = mapped_column(String(10))       # "2026-12-10"
+    start_time: Mapped[str] = mapped_column(String(5))  # "09:00"
+    end_time: Mapped[str] = mapped_column(String(5))    # "10:00"
+    reserved: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
-# ---------- App (done) ----------
+# ---------- Request / response shapes ----------
+
+class RoomCreate(BaseModel):
+    name: str = Field(min_length=1)
+    capacity: int = Field(gt=0)
+    location: str | None = None
+
+
+class RoomOut(BaseModel):
+    id: int
+    name: str
+    capacity: int
+    location: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class SlotOut(BaseModel):
+    id: int
+    room_id: int
+    date: str
+    start_time: str
+    end_time: str
+    reserved: bool
+
+    model_config = {"from_attributes": True}
+
+
+# ---------- Startup ----------
+
+DEFAULT_ROOMS = [
+    {"name": "Room A", "capacity": 4, "location": "Floor 1"},
+    {"name": "Room B", "capacity": 6, "location": "Floor 2"},
+    {"name": "Room C", "capacity": 10, "location": "Floor 3"},
+]
+
+
+def _seed_rooms() -> None:
+    """Add a few rooms on a fresh database so the demo works straight away."""
+    with SessionLocal() as db:
+        if db.scalar(select(func.count()).select_from(Room)) > 0:
+            return
+        db.add_all([Room(**room) for room in DEFAULT_ROOMS])
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()  
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(engine)  # creates your tables on startup
+    Base.metadata.create_all(engine) 
+    _seed_rooms()
     yield
 
 
@@ -79,16 +122,102 @@ app = FastAPI(title="Room Service", lifespan=lifespan)
 setup_observability(app, SERVICE_NAME)
 
 
-# ---------- Endpoints (TODO) ----------
+# ---------- Rooms ----------
 
-# TODO: POST /rooms
+def _get_room_or_404(db: Session, room_id: int) -> Room:
+    room = db.get(Room, room_id)
+    if room is None:
+        raise HTTPException(status_code=404, detail="Room not found")
+    return room
 
-# TODO: GET /rooms
 
-# TODO: GET /rooms/{room_id}/slots?date=YYYY-MM-DD
+@app.post("/rooms", response_model=RoomOut, status_code=201)
+def create_room(body: RoomCreate, db: Session = Depends(get_db)):
+    room = Room(
+        name=body.name.strip(),
+        capacity=body.capacity,
+        location=body.location.strip() if body.location else None,
+    )
+    db.add(room)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        log.warning("create room rejected: name already exists", extra={"fields": {"name": room.name}})
+        raise HTTPException(status_code=409, detail="Room name already taken")
+    db.refresh(room)
+    log.info("room created", extra={"fields": {"room_id": room.id, "name": room.name}})
+    return room
 
-# TODO: PUT /slots/{slot_id}/reserve
-#   Booking Service calls this. Return 409 if the slot is already reserved (the demo depends on it),
-#   and log the reason, e.g. log.warning("reserve rejected: slot already taken", extra={"fields": {"slot_id": slot_id}})
 
-# TODO: PUT /slots/{slot_id}/release
+@app.get("/rooms", response_model=list[RoomOut])
+def list_rooms(db: Session = Depends(get_db)):
+    return db.scalars(select(Room).order_by(Room.id)).all()
+
+
+@app.get("/rooms/{room_id}", response_model=RoomOut)
+def get_room(room_id: int, db: Session = Depends(get_db)):
+    return _get_room_or_404(db, room_id)
+
+
+# ---------- Slots ----------
+
+OPENING_HOUR = 8   # first slot starts 08:00
+CLOSING_HOUR = 18  # last slot ends 18:00
+
+
+def _slots_for_day(db: Session, room_id: int, day: str) -> list[Slot]:
+    query = select(Slot).where(Slot.room_id == room_id, Slot.date == day).order_by(Slot.start_time)
+    return list(db.scalars(query).all())
+
+
+@app.get("/rooms/{room_id}/slots", response_model=list[SlotOut])
+def list_slots(room_id: int, day: date = Query(alias="date"), db: Session = Depends(get_db)):
+    _get_room_or_404(db, room_id)
+    day_str = day.isoformat()  # "2026-12-10"
+
+    slots = _slots_for_day(db, room_id, day_str)
+    if slots:
+        return slots
+
+    db.add_all([
+        Slot(room_id=room_id, date=day_str, start_time=f"{hour:02d}:00", end_time=f"{hour + 1:02d}:00")
+        for hour in range(OPENING_HOUR, CLOSING_HOUR)
+    ])
+    try:
+        db.commit()
+        log.info("slots generated", extra={"fields": {"room_id": room_id, "date": day_str}})
+    except IntegrityError:
+        db.rollback() 
+    return _slots_for_day(db, room_id, day_str)
+
+
+@app.put("/slots/{slot_id}/reserve", response_model=SlotOut)
+def reserve_slot(slot_id: int, db: Session = Depends(get_db)):
+    result = db.execute(
+        update(Slot).where(Slot.id == slot_id, Slot.reserved.is_(False)).values(reserved=True)
+    )
+    db.commit()
+
+    if result.rowcount == 0:
+        if db.get(Slot, slot_id) is None:
+            log.warning("reserve rejected: slot not found", extra={"fields": {"slot_id": slot_id}})
+            raise HTTPException(status_code=404, detail="Slot not found")
+        log.warning("reserve rejected: slot already reserved", extra={"fields": {"slot_id": slot_id}})
+        raise HTTPException(status_code=409, detail="Slot not available")
+
+    log.info("slot reserved", extra={"fields": {"slot_id": slot_id}})
+    return db.get(Slot, slot_id)
+
+
+@app.put("/slots/{slot_id}/release", response_model=SlotOut)
+def release_slot(slot_id: int, db: Session = Depends(get_db)):
+    slot = db.get(Slot, slot_id)
+    if slot is None:
+        log.warning("release rejected: slot not found", extra={"fields": {"slot_id": slot_id}})
+        raise HTTPException(status_code=404, detail="Slot not found")
+    slot.reserved = False 
+    db.commit()
+    db.refresh(slot)
+    log.info("slot released", extra={"fields": {"slot_id": slot_id}})
+    return slot
