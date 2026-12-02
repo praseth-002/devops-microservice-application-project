@@ -89,5 +89,14 @@ def get_student(student_id: int, db: Session = Depends(get_db)):
     student = db.get(Student, student_id)
     if student is None:
         log.warning("student not found", extra={"fields": {"student_id": student_id}})
-        raise HTTPException(status_code=404, detail="student not found")
+        raise HTTPException(status_code=404, detail="Student not found")
+    return student
+
+
+@app.get("/students", response_model = StudentOut)
+def get_student_by_email(email: str, db: Session = Depends(get_db)):
+    student = db.scalar(select(Student).where(Student.email == email.lower()))
+    if student is None:
+        log.warning("student not found", extra={"fields": {"email": email}})
+        raise HTTPException(status_code=404, detail="Student not found")
     return student

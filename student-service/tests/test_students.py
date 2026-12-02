@@ -34,3 +34,29 @@ def test_invalid_email_returns_422(client):
 def test_correlation_id_is_returned(client):
     r = client.get("/students/1", headers={"X-Correlation-ID": "test-123"})
     assert r.headers["X-Correlation-ID"] == "test-123"
+
+def test_get_student_by_email(client):
+    r = client.post("/students", json={"name": "Phea", "email": "phea@example.com"})
+    created = r.json()
+
+    r = client.get("/students", params={"email": "phea@example.com"}, follow_redirects = False)
+    assert r.status_code == 200
+    assert r.json()["id"] == created["id"]
+    assert r.json()["name"] == "Phea"
+
+def test_get_student_by_email_ignores_case(client):
+    client.post("/students", json={"name": "Phea", "email": "phea@example.com"})
+
+    r = client.get("/students", params={"email": "PHEA@Example.com"})
+    assert r.status_code == 200
+    assert r.json()["email"] == "phea@example.com"
+
+
+def test_get_student_by_unknown_email_returns_404(client):
+    r = client.get("/students", params={"email": "nobody@example.com"})
+    assert r.status_code == 404
+    assert r.json()["detail"] == "Student not found"
+
+
+def test_get_student_without_email_returns_422(client):
+    assert client.get("/students").status_code == 422
