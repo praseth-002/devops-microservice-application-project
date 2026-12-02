@@ -107,7 +107,7 @@ A booking looks like:
 ```
 Errors are FastAPI's `{"detail": "Slot not available"}`, so the frontend can show `detail` directly.
 
-**Student Service and Room Service must provide** (IDs are integers):
+**Student Service and Room Service must provide** (IDs are integers; full spec in `docs/STUDENT_ROOM_SERVICES_SPEC.md`):
 
 | Call | Must return |
 |---|---|
