@@ -1,0 +1,130 @@
+# Main app stack: frontend, 3 backend services, one PostgreSQL per service (docs/CONTRACT.md).
+#
+#   cp .env.example .env
+#   docker network create app-net        # once; shared with the monitoring stack
+#   docker compose up -d --build
+#
+# Only the frontend is published (http://localhost). Backends and databases stay on app-net;
+# the frontend's Nginx proxies /api/* to them. Monitoring is in monitoring/docker-compose.monitoring.yml.
+# Don't run monitoring/docker-compose.stub.yml at the same time: it uses the same service names.
+name: studyroom
+
+x-backend-healthcheck: &backend-healthcheck
+  test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+  interval: 10s
+  timeout: 3s
+  start_period: 15s
+  retries: 5
+
+x-db-common: &db-common
+  image: postgres:16-alpine
+  restart: unless-stopped
+  networks: [app-net]
+
+services:
+  # ---------- Frontend ----------
+  frontend:
+    build: ./frontend
+    image: studyroom-frontend:local
+    ports: ["80:80"]
+    depends_on:
+      student-service: { condition: service_healthy }
+      room-service: { condition: service_healthy }
+      booking-service: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    networks: [app-net]
+
+  # ---------- Student Service ----------
+  student-service:
+    build: ./student-service
+    image: studyroom-student-service:local
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@students-db:5432/${STUDENTS_DB_NAME:-students_db}
+    depends_on:
+      students-db: { condition: service_healthy }
+    healthcheck: *backend-healthcheck
+    restart: unless-stopped
+    networks: [app-net]
+
+  students-db:
+    <<: *db-common
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${STUDENTS_DB_NAME:-students_db}
+    volumes: [students-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ---------- Room Service ----------
+  room-service:
+    build: ./room-service
+    image: studyroom-room-service:local
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@rooms-db:5432/${ROOMS_DB_NAME:-rooms_db}
+    depends_on:
+      rooms-db: { condition: service_healthy }
+    healthcheck: *backend-healthcheck
+    restart: unless-stopped
+    networks: [app-net]
+
+  rooms-db:
+    <<: *db-common
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${ROOMS_DB_NAME:-rooms_db}
+    volumes: [rooms-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ---------- Booking Service ----------
+  booking-service:
+    build: ./booking-service
+    image: studyroom-booking-service:local
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@bookings-db:5432/${BOOKINGS_DB_NAME:-bookings_db}
+      STUDENT_SERVICE_URL: ${STUDENT_SERVICE_URL:-http://student-service:8000}
+      ROOM_SERVICE_URL: ${ROOM_SERVICE_URL:-http://room-service:8000}
+      # Locally the other services are always awake, so fail fast (online the default is 90s).
+      DOWNSTREAM_TIMEOUT_SECONDS: ${DOWNSTREAM_TIMEOUT_SECONDS:-10}
+    # Not waiting on student/room services on purpose: if they are down, bookings fail with 502,
+    # which is the failure the demo investigates.
+    depends_on:
+      bookings-db: { condition: service_healthy }
+    healthcheck: *backend-healthcheck
+    restart: unless-stopped
+    networks: [app-net]
+
+  bookings-db:
+    <<: *db-common
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${BOOKINGS_DB_NAME:-bookings_db}
+    volumes: [bookings-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  students-data:
+  rooms-data:
+  bookings-data:
+
+networks:
+  app-net:
+    external: true
