@@ -89,11 +89,37 @@ Log every failed booking at `WARNING` or `ERROR` with the reason.
   from `main`. Deployment is described in the README.
 - Each service has its own `tests/` folder runnable with one command (`pytest`).
 
-## 9. Owners
+## 9. Booking Service API and what it needs from the other services
+Booking Service (`booking-service/`) exposes:
+
+| Method & path | Body / query | Success | Errors |
+|---|---|---|---|
+| `POST /bookings` | `{"student_id": 1, "slot_id": 10}` | `201` booking | `404` student or slot not found, `409` slot not available, `422` bad body, `502` other service down |
+| `GET /bookings?student_id=1[&status=active\|cancelled]` | | `200` list, newest first | `422` missing `student_id` |
+| `GET /bookings/{id}` | | `200` booking | `404` |
+| `DELETE /bookings/{id}` | | `200` booking with `status: "cancelled"` | `404`, `409` already cancelled, `502` Room Service down |
+
+A booking looks like:
+```json
+{"id": 1, "student_id": 1, "slot_id": 10, "room_id": 3, "date": "2026-12-10",
+ "start_time": "09:00", "end_time": "10:00", "status": "active",
+ "created_at": "2026-12-02T09:00:00Z", "cancelled_at": null}
+```
+Errors are FastAPI's `{"detail": "Slot not available"}`, so the frontend can show `detail` directly.
+
+**Student Service and Room Service must provide** (IDs are integers):
+
+| Call | Must return |
+|---|---|
+| `GET /students/{id}` | `200` student, `404` if unknown |
+| `PUT /slots/{id}/reserve` | `200` with the slot JSON (`room_id`, `date`, `start_time`, `end_time` are copied into the booking if present), `409` if already reserved, `404` if unknown. Must be atomic so two requests can't both get `200`. |
+| `PUT /slots/{id}/release` | `200` when freed (also if it was already free), `404` if unknown |
+
+## 10. Owners
 | Area | Owner |
 |---|---|
 | Frontend | Hak Kimly |
 | Student & Room Services | TBD |
-| Booking Service & Containerization | TBD |
+| Booking Service & Containerization | Soeum Reaseychanbopich (Pich) |
 | CI/CD & Cloud Deployment | Chhorn Norakjed |
 | Observability | Sett |
