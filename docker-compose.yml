@@ -6,7 +6,6 @@
 #
 # Only the frontend is published (http://localhost). Backends and databases stay on app-net;
 # the frontend's Nginx proxies /api/* to them. Monitoring is in monitoring/docker-compose.monitoring.yml.
-# Don't run monitoring/docker-compose.stub.yml at the same time: it uses the same service names.
 name: studyroom
 
 x-backend-healthcheck: &backend-healthcheck
