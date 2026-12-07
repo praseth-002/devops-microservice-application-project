@@ -6,7 +6,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "refresh": "10s",
   "time": {
     "from": "now-15m",
@@ -33,7 +33,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "up{job=~\"student-service|room-service|booking-service\"}",
+          "expr": "up{deployment=\"$deployment\",job=~\"student-service|room-service|booking-service\"}",
           "legendFormat": "{{job}}",
           "refId": "A"
         }
@@ -59,18 +59,15 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "#808080",
                 "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
               }
             ]
           },
           "color": {
             "mode": "thresholds"
-          }
+          },
+          "noValue": "No data"
         },
         "overrides": []
       },
@@ -78,7 +75,8 @@
         "colorMode": "background",
         "textMode": "value_and_name",
         "graphMode": "none"
-      }
+      },
+      "description": "UP: the last scrape worked. DOWN: Prometheus tried and failed (the service may be asleep, waking up, or broken). No data: nothing is being scraped for this deployment (for live: live scraping is off)."
     },
     {
       "id": 2,
@@ -100,7 +98,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (job) (rate(http_requests_total{job=~\"student-service|room-service|booking-service\",handler!~\"/metrics|/health\"}[1m]))",
+          "expr": "sum by (job) (rate(http_requests_total{deployment=\"$deployment\",job=~\"student-service|room-service|booking-service\",handler!~\"/metrics|/health\"}[2m]))",
           "legendFormat": "{{job}}",
           "refId": "A"
         }
@@ -145,7 +143,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (job, status) (rate(http_requests_total{job=~\"student-service|room-service|booking-service\",status=~\"4xx|5xx\",handler!~\"/metrics|/health\"}[1m]))",
+          "expr": "sum by (job, status) (rate(http_requests_total{deployment=\"$deployment\",job=~\"student-service|room-service|booking-service\",status=~\"4xx|5xx\",handler!~\"/metrics|/health\"}[2m]))",
           "legendFormat": "{{job}} {{status}}",
           "refId": "A"
         }
@@ -190,7 +188,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, job) (rate(http_request_duration_highr_seconds_bucket{job=~\"student-service|room-service|booking-service\"}[1m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, job) (rate(http_request_duration_highr_seconds_bucket{deployment=\"$deployment\",job=~\"student-service|room-service|booking-service\"}[2m])))",
           "legendFormat": "{{job}}",
           "refId": "A"
         }
@@ -218,7 +216,7 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "Container CPU",
+      "title": "Container CPU (infrastructure, local only)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -235,7 +233,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (name) (rate(container_cpu_usage_seconds_total{name=~\".+\"}[1m]))",
+          "expr": "sum by (name) (rate(container_cpu_usage_seconds_total{deployment=\"$deployment\",name=~\".+\"}[2m]))",
           "legendFormat": "{{name}}",
           "refId": "A"
         }
@@ -261,9 +259,10 @@
       }
     },
     {
-      "id": 6,
+      "id": 8,
       "type": "timeseries",
-      "title": "Container memory",
+      "title": "App process CPU (application-level)",
+      "description": "Measured by each service's own process (application-level), so it works for local and live. Not the same as container or host usage.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -271,6 +270,63 @@
       "gridPos": {
         "x": 0,
         "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job) (rate(process_cpu_seconds_total{deployment=\"$deployment\",job=~\"student-service|room-service|booking-service\"}[2m]))",
+          "legendFormat": "{{job}}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "App process memory (application-level)",
+      "description": "Measured by each service's own process (application-level), so it works for local and live. Not the same as container or host usage.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job) (process_resident_memory_bytes{deployment=\"$deployment\",job=~\"student-service|room-service|booking-service\"})",
+          "legendFormat": "{{job}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Container memory (infrastructure, local only)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
         "w": 24,
         "h": 8
       },
@@ -280,7 +336,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (name) (container_memory_working_set_bytes{name=~\".+\"})",
+          "expr": "sum by (name) (container_memory_working_set_bytes{deployment=\"$deployment\",name=~\".+\"})",
           "legendFormat": "{{name}}",
           "refId": "A"
         }
@@ -308,14 +364,14 @@
     {
       "id": 7,
       "type": "logs",
-      "title": "Logs (filter with the Correlation ID box at the top)",
+      "title": "Logs (filter with the Correlation ID box)",
       "datasource": {
         "type": "loki",
         "uid": "loki"
       },
       "gridPos": {
         "x": 0,
-        "y": 28,
+        "y": 36,
         "w": 24,
         "h": 12
       },
@@ -327,7 +383,7 @@
           },
           "refId": "A",
           "queryType": "range",
-          "expr": "{service=~\"student-service|room-service|booking-service\"} | json | correlation_id=~\".*$correlation_id.*\""
+          "expr": "{deployment=\"$deployment\", service=~\"student-service|room-service|booking-service\"} | json | correlation_id=~\".*$correlation_id.*\""
         }
       ],
       "options": {
@@ -336,11 +392,37 @@
         "enableLogDetails": true,
         "sortOrder": "Descending",
         "dedupStrategy": "none"
-      }
+      },
+      "description": "local: Docker logs collected by Promtail. live: Render logs copied by the render-logs forwarder (on while live.sh is on). Logs from before the deployment label was added only show without the filter, in Explore."
     }
   ],
   "templating": {
     "list": [
+      {
+        "type": "custom",
+        "name": "deployment",
+        "label": "Deployment",
+        "query": "local,live",
+        "multi": false,
+        "includeAll": false,
+        "current": {
+          "text": "local",
+          "value": "local",
+          "selected": true
+        },
+        "options": [
+          {
+            "text": "local",
+            "value": "local",
+            "selected": true
+          },
+          {
+            "text": "live",
+            "value": "live",
+            "selected": false
+          }
+        ]
+      },
       {
         "type": "textbox",
         "name": "correlation_id",

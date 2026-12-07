@@ -17,6 +17,12 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
+      # Live (Render) targets, written by scripts/live.sh. tmpfs is emptied on every restart,
+      # so live scraping is always OFF after the stack starts.
+      - type: tmpfs
+        target: /etc/prometheus/live
+        tmpfs:
+          mode: 01777
     # Localhost only: Prometheus has no login, so other devices on the network can't reach it.
     ports: ["127.0.0.1:9090:9090"]
     restart: unless-stopped
@@ -60,6 +66,22 @@ services:
       - promtail-positions:/var/lib/promtail
     depends_on: [loki]
     restart: unless-stopped
+    networks: [app-net]
+
+  # Copies the hosted services' logs from Render into Loki (deployment="live"). Not started by
+  # "up": it is in the "live" profile, and monitoring/scripts/live.sh starts and stops it.
+  # Needs RENDER_API_KEY (read-only) in the git-ignored .env.
+  render-logs:
+    image: python:3.12.8-alpine
+    profiles: [live]
+    command: ["python", "-I", "-u", "/app/forwarder.py"]
+    environment:
+      RENDER_API_KEY: ${RENDER_API_KEY:-}
+      LOKI_URL: http://loki:3100
+    volumes:
+      - ./render-logs/forwarder.py:/app/forwarder.py:ro
+    depends_on: [loki]
+    restart: "no"
     networks: [app-net]
 
   cadvisor:
