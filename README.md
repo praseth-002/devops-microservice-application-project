@@ -6,6 +6,7 @@ deploy to Vercel, Render and Neon, Prometheus/Grafana metrics, Loki logs.
 
 **Read `docs/CONTRACT.md` before writing any service code.** It defines the shared rules
 (ports, health/metrics endpoints, log format, correlation ID) that monitoring depends on.
+Backend devs: `docs/SERVICE_OBSERVABILITY.md` covers all of the monitoring rules with one copied file.
 
 ## Layout
 ```
@@ -26,7 +27,10 @@ docker network create app-net            # once
 docker compose up -d --build             # app stack
 docker compose --env-file .env -f monitoring/docker-compose.monitoring.yml up -d   # monitoring
 ```
-Grafana: http://localhost:3000  |  Prometheus: http://localhost:9090
+Grafana: http://localhost:3000  |  Prometheus: http://localhost:9090 (bound to localhost only)
+
+Monitoring data (Prometheus, Grafana, Loki) lives in Docker volumes and survives restarts.
+`docker compose -f monitoring/docker-compose.monitoring.yml down -v` wipes it.
 
 ## Deployment
 
