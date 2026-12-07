@@ -2,12 +2,12 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": { "deploymentEnabled": false },
   "rewrites": [
-    { "source": "/api/students", "destination": "https://REPLACE-STUDENT.onrender.com/students" },
-    { "source": "/api/students/:path*", "destination": "https://REPLACE-STUDENT.onrender.com/students/:path*" },
-    { "source": "/api/rooms", "destination": "https://REPLACE-ROOM.onrender.com/rooms" },
-    { "source": "/api/rooms/:path*", "destination": "https://REPLACE-ROOM.onrender.com/rooms/:path*" },
-    { "source": "/api/slots/:path*", "destination": "https://REPLACE-ROOM.onrender.com/slots/:path*" },
-    { "source": "/api/bookings", "destination": "https://REPLACE-BOOKING.onrender.com/bookings" },
-    { "source": "/api/bookings/:path*", "destination": "https://REPLACE-BOOKING.onrender.com/bookings/:path*" }
+    { "source": "/api/students", "destination": "https://studyroom-student-service.onrender.com/students" },
+    { "source": "/api/students/:path*", "destination": "https://studyroom-student-service.onrender.com/students/:path*" },
+    { "source": "/api/rooms", "destination": "https://studyroom-room-service.onrender.com/rooms" },
+    { "source": "/api/rooms/:path*", "destination": "https://studyroom-room-service.onrender.com/rooms/:path*" },
+    { "source": "/api/slots/:path*", "destination": "https://studyroom-room-service.onrender.com/slots/:path*" },
+    { "source": "/api/bookings", "destination": "https://studyroom-booking-service.onrender.com/bookings" },
+    { "source": "/api/bookings/:path*", "destination": "https://studyroom-booking-service.onrender.com/bookings/:path*" }
   ]
 }
