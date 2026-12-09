@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 270">
+<ellipse cx="190" cy="140" rx="178" ry="118" fill="#f3f0ff"/>
+<circle cx="58" cy="60" r="7" fill="#cfc3ff"/><circle cx="352" cy="130" r="9" fill="#b9a8ff"/><circle cx="318" cy="52" r="5" fill="#b9a8ff"/>
+<rect x="46" y="44" width="116" height="96" rx="12" fill="#fff" stroke="#cfc3ff" stroke-width="3"/>
+<path d="M104 44v96M46 92h116" stroke="#e7e0ff" stroke-width="3"/>
+<circle cx="132" cy="70" r="12" fill="#b9a8ff"/><path d="M60 128h40v-18c-12-10-28-10-40 0z" fill="#e7e0ff"/>
+<rect x="86" y="196" width="226" height="14" rx="7" fill="#6b46e5"/>
+<path d="M110 210v44M288 210v44" stroke="#4a2fb0" stroke-width="8" stroke-linecap="round"/>
+<rect x="130" y="144" width="86" height="52" rx="6" fill="#4a2fb0"/>
+<rect x="138" y="152" width="70" height="36" rx="3" fill="#8a6cf0"/>
+<path d="M146 162h34M146 171h50M146 180h26" stroke="#e7e0ff" stroke-width="4" stroke-linecap="round"/>
+<rect x="116" y="196" width="114" height="5" rx="2.5" fill="#cfc3ff"/>
+<rect x="248" y="178" width="46" height="9" rx="2" fill="#b9a8ff"/><rect x="254" y="169" width="38" height="9" rx="2" fill="#b9a8ff"/><rect x="250" y="160" width="42" height="9" rx="2" fill="#8a6cf0"/>
+<path d="M44 168c0-14 10-22 22-22v38h-22z" fill="#cfc3ff"/><rect x="40" y="184" width="34" height="8" rx="4" fill="#8a6cf0"/><path d="M57 192v54" stroke="#8a6cf0" stroke-width="7" stroke-linecap="round"/>
+<path d="M334 168c0-14-10-22-22-22v38h22z" fill="#cfc3ff"/><rect x="306" y="184" width="34" height="8" rx="4" fill="#8a6cf0"/><path d="M323 192v54" stroke="#8a6cf0" stroke-width="7" stroke-linecap="round"/>
+<g transform="translate(184 34)"><rect width="164" height="58" rx="14" fill="#fff" stroke="#e1daf7" stroke-width="2"/>
+<circle cx="30" cy="29" r="15" fill="#f3f0ff"/><path d="M23 29.5l5 5 9-10" fill="none" stroke="#6b46e5" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="54" y="26" font-size="14" font-weight="700" fill="#17142b" font-family="Inter,Arial,sans-serif">Room B, 11:00</text>
+<text x="54" y="44" font-size="12" fill="#6b6880" font-family="Inter,Arial,sans-serif">Booked</text></g>
+</svg>
