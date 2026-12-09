@@ -157,10 +157,19 @@ function handleStudentGone(err) {
 
 /* ---------------- Rooms ---------------- */
 
-function tableArt(n) {
-  const top = Math.ceil(n / 2), bot = n - top; let c = '';
-  [[top, 20], [bot, 70]].forEach(([k, y]) => { for (let i = 0; i < k; i++) c += `<circle cx="${22 + (i + .5) * 166 / k}" cy="${y}" r="8" fill="#6b46e5" opacity=".8"/>`; });
-  return `<svg viewBox="0 0 210 90" width="170" role="img" aria-label="Table with ${n} seats"><rect x="22" y="30" width="166" height="30" rx="8" fill="#6b46e5" opacity=".14"/>${c}</svg>`;
+const ICONS = {
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2c2.1.7 3.5 2.7 3.5 5.8"/>',
+  pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+  cal: '<rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  door: '<path d="M5 21V4.5A1.5 1.5 0 0 1 6.5 3h11A1.5 1.5 0 0 1 19 4.5V21M3 21h18"/><circle cx="15" cy="12" r="1"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+};
+const ico = name => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+
+function roomPhoto(capacity) {
+  return `img/room-${capacity <= 4 ? 'small' : capacity <= 8 ? 'medium' : 'large'}.jpg`;
 }
 
 async function renderRooms(tok) {
@@ -180,7 +189,7 @@ async function renderRooms(tok) {
     return;
   }
   el.querySelector('.rooms').innerHTML = rooms.map(r => `<div class="card room">
-      <div class="band b${r.id % 3}">${tableArt(Math.min(r.capacity, 12))}<span class="free" id="free-${r.id}">Checking…</span></div>
+      <div class="band"><img src="${roomPhoto(r.capacity)}" alt="${esc(r.name)}" loading="lazy"><span class="free" id="free-${r.id}">Checking…</span></div>
       <div class="rbody"><h2>${esc(r.name)}</h2>
         <div class="chips"><span class="chip">Seats ${esc(r.capacity)}</span>${r.location ? `<span class="chip">${esc(r.location)}</span>` : ''}</div>
         <a class="btn" href="#book/${r.id}">See free slots</a></div></div>`).join('');
@@ -202,12 +211,12 @@ async function renderRooms(tok) {
 
 /* ---------------- Book a slot ---------------- */
 
-const book = {room: null, date: iso(new Date()), slots: [], mine: new Set(), sel: null, alert: ''};
+const book = {room: null, date: iso(new Date()), slots: [], mine: new Set(), sel: null, alert: '', showPast: false};
 
 async function renderBook(id, tok) {
   const el = $('book');
   if (!book.room || book.room.id !== +id) {
-    book.room = null; book.sel = null; book.alert = ''; book.date = iso(new Date());
+    book.room = null; book.sel = null; book.alert = ''; book.showPast = false; book.date = iso(new Date());
     el.innerHTML = '<div class="skel" style="height:40px;width:40%;margin-bottom:16px"></div><div class="skel" style="height:300px"></div>';
     try {
       const rooms = await getRooms();
@@ -220,27 +229,42 @@ async function renderBook(id, tok) {
     if (tok !== navTok) return;
   }
   const r = book.room;
+  const today = iso(new Date()), tomorrow = iso(nextDays(2)[1]);
+  const dayName = d => iso(d) === today ? 'Today' : iso(d) === tomorrow ? 'Tomorrow' : d.toLocaleDateString('en-US', {weekday: 'short'});
   el.innerHTML = `<a class="crumb" href="#rooms">← All rooms</a>
-    <h1 style="margin-top:12px">${esc(r.name)}</h1>
-    <p class="sub" style="margin-bottom:0">Seats ${esc(r.capacity)}${r.location ? ` · ${esc(r.location)}` : ''}</p>
-    <div class="prog"><span class="done"><b>✓</b>Room</span><em></em><span class="now" id="p2"><b>2</b>Day and time</span><em></em><span id="p3"><b>3</b>Confirm</span></div>
+    <div class="card rhead">
+      <img src="${roomPhoto(r.capacity)}" alt="${esc(r.name)}">
+      <div class="rhead-body">
+        <h1>${esc(r.name)}</h1>
+        <div class="facts"><span>${ico('users')}${esc(r.capacity)} seats</span>${r.location ? `<span>${ico('pin')}${esc(r.location)}</span>` : ''}</div>
+        <div class="prog"><span class="done"><b>✓</b>Room</span><em></em><span class="now" id="p2"><b>2</b>Day and time</span><em></em><span id="p3"><b>3</b>Confirm</span></div>
+      </div>
+    </div>
     <div class="layout"><div>
-      <div class="days" role="group" aria-label="Choose a day">${nextDays(7).map(d => `<button type="button" class="day${iso(d) === book.date ? ' on' : ''}" data-d="${iso(d)}" aria-pressed="${iso(d) === book.date}">${d.toLocaleDateString('en-US', {weekday: 'short'})}<b>${d.getDate()}</b>${MON[d.getMonth()]}</button>`).join('')}</div>
-      <div class="legend"><span>Free</span><span class="s">Your pick</span><span class="m">Booked by you</span><span class="t">Taken</span></div>
-      <div id="slotarea"></div>
+      <section class="card pane">
+        <h2 class="ph">${ico('cal')}Pick a day</h2>
+        <div class="days" role="group" aria-label="Choose a day">${nextDays(7).map(d => `<button type="button" class="day${iso(d) === book.date ? ' on' : ''}" data-d="${iso(d)}" aria-pressed="${iso(d) === book.date}"><span>${dayName(d)}</span><b>${d.getDate()}</b>${MON[d.getMonth()]}</button>`).join('')}</div>
+      </section>
+      <section class="card pane">
+        <div class="phrow"><h2 class="ph">${ico('clock')}Pick a time</h2>
+          <div class="legend"><span>Free</span><span class="s">Your pick</span><span class="m">Booked by you</span><span class="t">Taken</span></div></div>
+        <div id="slotarea"></div>
+      </section>
     </div>
     <aside class="card sum" aria-live="polite"><h2>Your booking</h2><div id="sumbody"></div></aside></div>`;
-  el.querySelectorAll('.day').forEach(b => b.onclick = () => {
-    book.date = b.dataset.d; book.sel = null; book.alert = '';
-    el.querySelectorAll('.day').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+  const pickDay = date => {
+    book.date = date; book.sel = null; book.alert = ''; book.showPast = false;
+    el.querySelectorAll('.day').forEach(x => { const on = x.dataset.d === date; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); });
     loadSlots(tok);
-  });
+  };
+  book.pickDay = pickDay;
+  el.querySelectorAll('.day').forEach(b => b.onclick = () => pickDay(b.dataset.d));
   loadSlots(tok);
 }
 
 async function loadSlots(tok) {
   const r = book.room, date = book.date;
-  $('slotarea').innerHTML = `<div class="slots">${Array.from({length: 8}, () => '<div class="skel" style="height:66px"></div>').join('')}</div>`;
+  $('slotarea').innerHTML = `<div class="slots">${Array.from({length: 8}, () => '<div class="skel" style="height:64px"></div>').join('')}</div>`;
   summary();
   try {
     const [slots, mine] = await Promise.all([Api.slots(r.id, date), Api.myBookings(user.id)]);
@@ -270,19 +294,28 @@ function drawSlots() {
     const st = slotState(s), time = `${esc(s.start_time)} – ${esc(s.end_time)}`;
     if (st === 'free') {
       const on = book.sel && book.sel.id === s.id;
-      return `<button type="button" class="slot${on ? ' sel' : ''}" data-id="${s.id}" aria-pressed="${on}">${time}<small>${on ? 'Your pick' : 'Free'}</small></button>`;
+      return `<button type="button" class="slot${on ? ' sel' : ''}" data-id="${s.id}" aria-pressed="${on}">${time}<small>${on ? ico('check') + 'Your pick' : 'Free'}</small></button>`;
     }
-    return `<button type="button" class="slot ${st === 'mine' ? 'mine' : 'off'}" disabled>${time}<small>${label[st]}</small></button>`;
+    return `<button type="button" class="slot ${st === 'mine' ? 'mine' : 'off'}" disabled>${time}<small>${st === 'mine' ? ico('check') : ''}${label[st]}</small></button>`;
   };
-  const morning = book.slots.filter(s => s.start_time < '12:00'), afternoon = book.slots.filter(s => s.start_time >= '12:00');
+  const past = book.slots.filter(s => slotState(s) === 'past');
+  const shown = book.showPast ? book.slots : book.slots.filter(s => slotState(s) !== 'past');
+  const morning = shown.filter(s => s.start_time < '12:00'), afternoon = shown.filter(s => s.start_time >= '12:00');
   const group = (title, list) => list.length ? `<div class="gl">${title}</div><div class="slots">${list.map(btn).join('')}</div>` : '';
   const anyFree = book.slots.some(s => slotState(s) === 'free');
-  $('slotarea').innerHTML = (book.slots.length ? group('Morning', morning) + group('Afternoon', afternoon) : '<p class="sub">No time slots for this day.</p>')
-    + (book.slots.length && !anyFree ? '<div class="alert info">No free times left on this day. Try another day.</div>' : '');
+  const days = nextDays(7).map(iso), next = days[days.indexOf(book.date) + 1];
+  const nextLabel = next ? parseIso(next).toLocaleDateString('en-US', {weekday: 'short', day: 'numeric', month: 'short'}) : '';
+  const empty = !book.slots.length ? 'No time slots on this day.' : !anyFree ? 'No free times left.' : '';
+  $('slotarea').innerHTML =
+    (empty ? `<div class="none-left">${ico('cal')}<div><b>${empty}</b><p>${next ? 'Try the next day instead.' : 'Try another day.'}</p></div>${next ? `<button type="button" class="btn" id="nextday">Check ${esc(nextLabel)} ${ico('arrow')}</button>` : ''}</div>` : '')
+    + group('Morning', morning) + group('Afternoon', afternoon)
+    + (past.length ? `<button type="button" class="linkish pasttoggle" id="pasttoggle">${book.showPast ? 'Hide' : 'Show'} ${past.length} past time${past.length > 1 ? 's' : ''}</button>` : '');
   $('slotarea').querySelectorAll('.slot[data-id]').forEach(b => b.onclick = () => {
     book.sel = book.slots.find(s => s.id === +b.dataset.id); book.alert = '';
     drawSlots();
   });
+  if ($('pasttoggle')) $('pasttoggle').onclick = () => { book.showPast = !book.showPast; drawSlots(); };
+  if ($('nextday')) $('nextday').onclick = () => book.pickDay(next);
   summary();
 }
 
@@ -290,10 +323,11 @@ function summary() {
   const r = book.room, s = book.sel;
   $('p2').className = s ? 'done' : 'now'; $('p2').querySelector('b').textContent = s ? '✓' : '2';
   $('p3').className = s ? 'now' : '';
-  $('sumbody').innerHTML = book.alert + (!s
-    ? '<p class="none">Choose a free time on the left to continue.</p><button class="btn wide" disabled>Confirm booking</button>'
-    : `<dl><dt>Room</dt><dd>${esc(r.name)}</dd><dt>Date</dt><dd>${esc(longDate(s.date))}</dd><dt>Time</dt><dd>${esc(s.start_time)} – ${esc(s.end_time)}</dd></dl>
-       <button class="btn wide" id="go">Confirm booking</button><p class="hint">You can cancel any time from My bookings.</p>`);
+  const row = (icon, label, value) => `<li class="${value ? '' : 'todo'}">${ico(icon)}<div><small>${label}</small>${value ? esc(value) : 'Not chosen yet'}</div></li>`;
+  $('sumbody').innerHTML = book.alert
+    + `<ul class="facts-list">${row('door', 'Room', r.name)}${row('cal', 'Date', longDate(s ? s.date : book.date))}${row('clock', 'Time', s ? `${s.start_time} – ${s.end_time}` : '')}</ul>`
+    + (s ? '<button class="btn wide" id="go">Confirm booking</button><p class="hint">You can cancel any time from My bookings.</p>'
+         : '<button class="btn wide" disabled>Pick a time first</button>');
   if (s) $('go').onclick = confirmBooking;
 }
 
