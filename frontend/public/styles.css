@@ -1,5 +1,5 @@
 /* Study Room Booking: styles from studyroom-design-v4. */
-:root{--bg:#fff;--ink:#17142b;--mute:#6b6880;--line:#ececf3;--pine:#6b46e5;--pine-d:#4a2fb0;--soft:#f3f0ff;--sun:#ede8ff;--bad:#c0392b;--bad-bg:#fdecea;--r:16px}
+:root{--bg:#fff;--ink:#17142b;--mute:#6b6880;--line:#ececf3;--pine:#4e46e5;--pine-d:#4a2fb0;--soft:#f3f0ff;--sun:#ede8ff;--bad:#c0392b;--bad-bg:#fdecea;--r:16px}
 *{box-sizing:border-box}
 body{margin:0;color:var(--ink);font:17px/1.6 Inter,"Segoe UI",system-ui,sans-serif;background:radial-gradient(700px 420px at 100% 0,#f6f2ff,transparent 65%),radial-gradient(500px 360px at 0 60%,#faf7ff,transparent 70%),#fff;min-height:100vh}
 a{color:inherit;text-decoration:none}
